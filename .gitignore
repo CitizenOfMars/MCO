@@ -1,0 +1,9 @@
+# Build outputs
+*.exe
+csopesy
+src/main
+*.dSYM/
+*.o
+
+# Editor settings
+.vscode/
