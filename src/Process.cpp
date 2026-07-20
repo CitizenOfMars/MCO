@@ -121,6 +121,12 @@ void Process::executeInstruction(const Instruction& instr, int core) {
     logs.push_back(msg.str());
     break;
     }
+    case InstructionType::SLEEP: {
+        sleepTicksLeft = instr.sleepTicks;
+        break;
+    }
+    case InstructionType::FOR_LOOP:
+        break; // frames are pushed in executeNextInstruction
     }
 }
 
@@ -138,6 +144,14 @@ void Process::executeNextInstruction(int core) {
         if (frame.index < (int)frame.body->size()) {
             const Instruction& instr = (*frame.body)[frame.index];
             frame.index++;
+
+            if (instr.type == InstructionType::FOR_LOOP) {
+                // Loop markers aren't counted by countInstructions, so enter
+                // the body without consuming this tick's instruction slot.
+                if (instr.repeats > 0 && !instr.body.empty())
+                    callStack.push_back({&instr.body, 0, instr.repeats});
+                continue;
+            }
 
             executeInstruction(instr, core);
             executedInstructions++;
