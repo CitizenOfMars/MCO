@@ -7,3 +7,6 @@ src/main
 
 # Editor settings
 .vscode/
+
+temp/
+.DS_Store
