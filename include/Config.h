@@ -13,6 +13,10 @@ struct Config {
     int maxIns = 2000;
     int delayPerExec = 0;
 
+    int maxOverallMem = 16384;
+    int memPerFrame = 16;
+    int memPerProc = 4096;
+
     bool load(const std::string& filename = "config.txt") {
         std::ifstream file(filename);
         if (!file.is_open()) {
@@ -37,6 +41,9 @@ struct Config {
             else if (key == "min-ins")             ss >> minIns;
             else if (key == "max-ins")             ss >> maxIns;
             else if (key == "delay-per-exec")      ss >> delayPerExec;
+            else if (key == "max-overall-mem")     ss >> maxOverallMem;
+            else if (key == "mem-per-frame")        ss >> memPerFrame;
+            else if (key == "mem-per-proc")         ss >> memPerProc;
         }
         return true;
     }

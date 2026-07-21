@@ -4,6 +4,7 @@ csopesy
 src/main
 *.dSYM/
 *.o
+.claude/
 
 # Editor settings
 .vscode/

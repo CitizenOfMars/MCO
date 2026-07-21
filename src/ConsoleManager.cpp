@@ -5,6 +5,8 @@
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
+#include <thread>
+#include <chrono>
 
 ConsoleManager::ConsoleManager() {}
 
@@ -66,7 +68,14 @@ void ConsoleManager::run() {
 // ── main menu ─────────────────────────────────────────────────────────────────
 void ConsoleManager::handleMainMenu(const std::string& input) {
     if (input == "exit") {
-        if (scheduler) scheduler->stop();
+        if (scheduler) {
+            scheduler->stopGenerating();
+            while (scheduler->hasPendingWork())
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            scheduler->stop();
+            scheduler->clearAllProcesses();
+            scheduler.reset();
+        }
         std::cout << "Goodbye!\n";
         exit(0);
     }
@@ -124,7 +133,6 @@ void ConsoleManager::cmdInitialize() {
     }
 
     scheduler = std::make_unique<Scheduler>(cfg);
-    scheduler->start();
     state = State::MAIN_MENU;
     std::cout << "Initialized.\n";
 }
@@ -172,6 +180,7 @@ void ConsoleManager::cmdScreenLs() {
 
 void ConsoleManager::cmdSchedulerStart() {
     if (!scheduler) { std::cout << "Not initialized.\n"; return; }
+    scheduler->start();
     scheduler->startGenerating();
     std::cout << "Scheduler started.\n";
 }
@@ -231,6 +240,15 @@ void ConsoleManager::showProcessSmi() {
 void ConsoleManager::printProcessList(std::ostream& out) {
     auto snap = scheduler->getSnapshot();
 
+    std::string startedAt = scheduler->getSessionStartedAt();
+    std::string endedAt = scheduler->getSessionEndedAt();
+    if (!startedAt.empty()) {
+        out << "Scheduler started at: " << startedAt << "\n";
+        if (!endedAt.empty())
+            out << "Scheduler ended at: " << endedAt << "\n";
+        out << "--------------------------------------\n";
+    }
+
     // Calculate utilization
     int busyCores = 0;
     for (int id : snap.coreAssignments) if (id != -1) busyCores++;
@@ -263,7 +281,19 @@ void ConsoleManager::printProcessList(std::ostream& out) {
             << " " << p->createdAt
             << "    Core: " << core
             << "    " << p->getCurrentLine() << " / " << p->totalInstructions
+            << "    Mem: " << p->memoryStart << "-" << (p->memoryStart + p->memorySize)
             << "\n";
+    }
+
+    if (!snap.readyQueue.empty()) {
+        out << "\nReady queue:\n";
+        for (auto& p : snap.readyQueue) {
+            out << std::left << std::setw(12) << p->name
+                << " " << p->createdAt
+                << "    " << p->getCurrentLine() << " / " << p->totalInstructions
+                << "    Mem: " << (p->inMemory ? std::to_string(p->memoryStart) + "-" + std::to_string(p->memoryStart + p->memorySize) : "waiting")
+                << "\n";
+        }
     }
 
     out << "\nFinished processes:\n";

@@ -26,6 +26,11 @@ public:
 
     static int countInstructions(const std::vector<Instruction>& instrs);
 
+public:
+    int memoryStart = -1;
+    int memorySize = 0;
+    bool inMemory = false;
+
 private:
     struct Frame {
         const std::vector<Instruction>* body;

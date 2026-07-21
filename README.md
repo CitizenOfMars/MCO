@@ -34,7 +34,7 @@ run csopesy.exe
 The application features a state-based command interpreter. When first launched, the system is in an UNINITIALIZED state.
 
 ## Initialization
-*   `initialize` : Loads the config.txt file, starts the scheduling thread, and transitions the console to the main menu.
+*   `initialize` : Loads the config.txt file and transitions the console to the main menu.
 
 *   `exit` : Safely stops the scheduler and closes the emulator.
 
@@ -45,9 +45,9 @@ The application features a state-based command interpreter. When first launched,
 
 *   `screen -ls` : Displays a formatted list of all running and finished processes, along with current CPU utilization metrics.
 
-*   `scheduler-start` : Enables the automatic batch generation of new processes.
+*   `scheduler-start` : Starts the scheduling thread and enables the automatic batch generation of new processes.
 
-*   `scheduler-stop` : Disables the automatic batch generation of processes.
+*   `scheduler-stop` : Disables the automatic batch generation of processes and pauses the periodic memory snapshot file output. Existing ready-queue and running processes continue until completion.
 
 *   `report-util` : Generates a text report containing the process list and CPU utilization, saving it to csopesy-log.txt.
 

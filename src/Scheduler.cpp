@@ -1,6 +1,7 @@
 #include "Scheduler.h"
 #include <chrono>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <cstdlib>
@@ -24,7 +25,8 @@ Scheduler::Scheduler(const Config& cfg)
     : cfg(cfg),
       coreSlots(cfg.numCpu, nullptr),
       coreQuantumTicks(cfg.numCpu, 0),
-      coreDelayCounter(cfg.numCpu, 0)
+      coreDelayCounter(cfg.numCpu, 0),
+      memoryBlocks({MemoryBlock{0, cfg.maxOverallMem, nullptr}})
 {}
 
 Scheduler::~Scheduler() {
@@ -32,6 +34,9 @@ Scheduler::~Scheduler() {
 }
 
 void Scheduler::start() {
+    if (running) return;
+    sessionStartedAt = makeTimestamp();
+    sessionEndedAt.clear();
     running = true;
     tickThread = std::thread(&Scheduler::tickLoop, this);
 }
@@ -39,6 +44,7 @@ void Scheduler::start() {
 void Scheduler::stop() {
     running = false;
     if (tickThread.joinable()) tickThread.join();
+    if (sessionEndedAt.empty()) sessionEndedAt = makeTimestamp();
 }
 
 void Scheduler::startGenerating() { generating = true; }
@@ -68,7 +74,37 @@ Scheduler::Snapshot Scheduler::getSnapshot() {
     s.coreAssignments.resize(cfg.numCpu, -1);
     for (int i = 0; i < cfg.numCpu; i++)
         if (coreSlots[i]) s.coreAssignments[i] = coreSlots[i]->id;
+    s.readyQueue = readyQueue;
     return s;
+}
+
+bool Scheduler::hasPendingWork() {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!readyQueue.empty()) return true;
+    for (const auto& proc : coreSlots)
+        if (proc) return true;
+    return false;
+}
+
+std::string Scheduler::getSessionStartedAt() {
+    std::lock_guard<std::mutex> lock(mtx);
+    return sessionStartedAt;
+}
+
+std::string Scheduler::getSessionEndedAt() {
+    std::lock_guard<std::mutex> lock(mtx);
+    return sessionEndedAt;
+}
+
+void Scheduler::clearAllProcesses() {
+    std::lock_guard<std::mutex> lock(mtx);
+    allProcesses.clear();
+    readyQueue.clear();
+    std::fill(coreSlots.begin(), coreSlots.end(), nullptr);
+    std::fill(coreQuantumTicks.begin(), coreQuantumTicks.end(), 0);
+    std::fill(coreDelayCounter.begin(), coreDelayCounter.end(), 0);
+    memoryBlocks.clear();
+    memoryBlocks.push_back(MemoryBlock{0, cfg.maxOverallMem, nullptr});
 }
 
 // ── tick loop ────────────────────────────────────────────────────────────────
@@ -80,13 +116,17 @@ void Scheduler::tickLoop() {
         std::lock_guard<std::mutex> lock(mtx);
         cpuCycle++;
 
-        // Generate new process
-        if (generating && (cpuCycle % cfg.batchProcessFreq == 0)) {
-            std::ostringstream name;
-            name << "p" << std::setw(2) << std::setfill('0') << nextProcessNumber++;
-            auto proc = makeProcess(name.str());
-            allProcesses.push_back(proc);
-            readyQueue.push_back(proc);
+        // Generate new process using the configured batch frequency.
+        if (generating && (cpuCycle % std::max(1, cfg.batchProcessFreq) == 0)) {
+            int inMemoryCount = 0;
+            for (const auto& p : allProcesses) if (p->inMemory) ++inMemoryCount;
+            if (inMemoryCount < 4) {
+                std::ostringstream name;
+                name << "p" << std::setw(2) << std::setfill('0') << nextProcessNumber++;
+                auto proc = makeProcess(name.str());
+                allProcesses.push_back(proc);
+                readyQueue.push_back(proc);
+            }
         }
 
         // Execute one instruction per active core (respecting delay-per-exec)
@@ -112,6 +152,7 @@ void Scheduler::tickLoop() {
 
             // Check if finished
             if (proc->hasFinished()) {
+                freeMemory(proc);
                 proc->coreId = -1;
                 proc = nullptr;
                 continue;
@@ -129,13 +170,29 @@ void Scheduler::tickLoop() {
         // Assign idle cores from ready queue (done AFTER execution so preempted
         // slots are refilled within the same tick — avoids snapshot seeing all -1)
         for (int i = 0; i < cfg.numCpu; i++) {
-            if (!coreSlots[i] && !readyQueue.empty()) {
-                coreSlots[i] = readyQueue.front();
+            if (coreSlots[i] || readyQueue.empty()) continue;
+
+            int attempts = (int)readyQueue.size();
+            while (attempts-- > 0 && !readyQueue.empty()) {
+                auto proc = readyQueue.front();
                 readyQueue.pop_front();
-                coreSlots[i]->coreId = i;
-                coreQuantumTicks[i] = 0;
-                coreDelayCounter[i] = 0;
+
+                bool canRun = proc->inMemory || allocateMemory(proc);
+                if (canRun) {
+                    coreSlots[i] = proc;
+                    proc->coreId = i;
+                    coreQuantumTicks[i] = 0;
+                    coreDelayCounter[i] = 0;
+                    break;
+                }
+
+                // Memory full: move process to queue tail
+                readyQueue.push_back(proc);
             }
+        }
+
+        if (generating && cfg.quantumCycles > 0 && cpuCycle % std::max(1, cfg.quantumCycles) == 0) {
+            writeMemorySnapshot();
         }
     }
 }
@@ -146,7 +203,99 @@ std::shared_ptr<Process> Scheduler::makeProcess(const std::string& name) {
     int count = cfg.minIns + rand() % (cfg.maxIns - cfg.minIns + 1);
     auto instrs = generateInstructions(count, 0);
     auto proc = std::make_shared<Process>(name, nextProcessId++, makeTimestamp(), std::move(instrs));
+    proc->memorySize = cfg.memPerProc;
     return proc;
+}
+
+bool Scheduler::allocateMemory(const std::shared_ptr<Process>& proc) {
+    if (proc->inMemory) return true;
+    int needed = cfg.memPerProc;
+    for (size_t i = 0; i < memoryBlocks.size(); ++i) {
+        auto& block = memoryBlocks[i];
+        if (!block.isFree() || block.size < needed) continue;
+
+        int allocationStart = block.start;
+        if (block.size == needed) {
+            block.proc = proc;
+        } else {
+            MemoryBlock allocated{block.start, needed, proc};
+            block.start += needed;
+            block.size -= needed;
+            memoryBlocks.insert(memoryBlocks.begin() + i, allocated);
+        }
+
+        proc->memoryStart = allocationStart;
+        proc->memorySize = needed;
+        proc->inMemory = true;
+        return true;
+    }
+    return false;
+}
+
+void Scheduler::freeMemory(const std::shared_ptr<Process>& proc) {
+    for (size_t i = 0; i < memoryBlocks.size(); ++i) {
+        auto& block = memoryBlocks[i];
+        if (block.proc != proc) continue;
+
+        block.proc = nullptr;
+        proc->inMemory = false;
+        proc->memoryStart = -1;
+
+        if (i > 0 && memoryBlocks[i - 1].isFree()) {
+            memoryBlocks[i - 1].size += block.size;
+            memoryBlocks.erase(memoryBlocks.begin() + i);
+            i--;
+        }
+        if (i + 1 < memoryBlocks.size() && memoryBlocks[i + 1].isFree()) {
+            memoryBlocks[i].size += memoryBlocks[i + 1].size;
+            memoryBlocks.erase(memoryBlocks.begin() + i + 1);
+        }
+        return;
+    }
+}
+
+int Scheduler::computeExternalFragmentation() const {
+    int freeBytes = 0;
+    for (const auto& block : memoryBlocks)
+        if (block.isFree()) freeBytes += block.size;
+    return freeBytes;
+}
+
+std::string Scheduler::formatMemoryDump() const {
+    std::ostringstream out;
+    out << "----end---- = " << cfg.maxOverallMem << "\n\n";
+    for (int i = (int)memoryBlocks.size() - 1; i >= 0; --i) {
+        const auto& block = memoryBlocks[i];
+        int upper = block.start + block.size;
+        out << upper << "\n";
+        if (block.proc)
+            out << block.proc->name << "\n";
+        else
+            out << "\n";
+        out << block.start << "\n";
+        if (i > 0) out << "\n";
+    }
+    out << "\n----start---- = 0\n";
+    return out.str();
+}
+
+void Scheduler::writeMemorySnapshot() {
+    int inMemoryCount = 0;
+    for (const auto& p : allProcesses)
+        if (p->inMemory) inMemoryCount++;
+
+    int freeBytes = computeExternalFragmentation();
+    double freeKB = freeBytes / 1024.0;
+    std::ostringstream filename;
+    filename << "memory_stamp_" << cpuCycle << ".txt";
+
+    std::ofstream file(filename.str());
+    if (!file.is_open()) return;
+
+    file << "Timestamp: " << makeTimestamp() << "\n";
+    file << "Number of processes in memory: " << inMemoryCount << "\n";
+    file << "Total external fragmentation in KB: " << std::fixed << std::setprecision(2) << freeKB << "\n\n";
+    file << formatMemoryDump();
 }
 
 std::vector<Instruction> Scheduler::generateInstructions(int count, int nestDepth) {
