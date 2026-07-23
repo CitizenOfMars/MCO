@@ -50,4 +50,6 @@ private:
 
     size_t alignUp(size_t value) const;
     size_t findContiguousFreePages(size_t requiredPages) const;
+    void pageInFrame(size_t pageIndex);
+    void pageOutFrame(size_t pageIndex);
 };

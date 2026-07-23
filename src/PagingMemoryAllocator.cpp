@@ -33,6 +33,14 @@ size_t PagingMemoryAllocator::findContiguousFreePages(size_t requiredPages) cons
     return frameCount;
 }
 
+void PagingMemoryAllocator::pageInFrame(size_t pageIndex) {
+    ++numPagedIn;
+}
+
+void PagingMemoryAllocator::pageOutFrame(size_t pageIndex) {
+    ++numPagedOut;
+}
+
 void* PagingMemoryAllocator::allocate(size_t size) {
     if (size == 0) {
         return nullptr;
@@ -67,7 +75,7 @@ void* PagingMemoryAllocator::allocate(size_t size) {
         entry.allocationSize = bytesRequested;
 
         freeFrames[pageIndex] = false;
-        ++numPagedIn;
+        pageInFrame(pageIndex);
     }
 
     void* blockStart = record.pagePointers.front();
@@ -100,7 +108,7 @@ void PagingMemoryAllocator::deallocate(void* ptr) {
             entry.frameNumber = 0;
             entry.allocationSize = 0;
             freeFrames[pageIndex] = true;
-            ++numPagedOut;
+            pageOutFrame(pageIndex);
         }
     }
 
@@ -117,6 +125,7 @@ std::string PagingMemoryAllocator::visualizeMemory() {
     out << "Paging allocator summary\n";
     out << "pageSize=" << pageSize << " totalPages=" << pageCount
         << " currentAllocatedSize=" << currentAllocatedSize << "\n";
+    out << "numPagedIn=" << numPagedIn << " numPagedOut=" << numPagedOut << "\n";
 
     for (size_t i = 0; i < pageCount; ++i) {
         out << "Page " << i << ": "
