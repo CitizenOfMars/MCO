@@ -1,6 +1,8 @@
 #pragma once
-#include <string>
 #include <memory>
+#include <ostream>
+#include <string>
+
 #include "Scheduler.h"
 
 class ConsoleManager {
@@ -13,7 +15,7 @@ private:
 
     State state = State::UNINITIALIZED;
     std::unique_ptr<Scheduler> scheduler;
-    std::shared_ptr<Process> activeProcess;
+    std::string activeProcessName;
 
     void printHeader();
     void printPrompt();
@@ -30,6 +32,16 @@ private:
     void cmdSchedulerStop();
     void cmdReportUtil();
 
-    void showProcessSmi();
+    void screenCreate(const std::string& args);  // screen -s
+    void screenCustom(const std::string& args);  // screen -c
+    void screenAttach(const std::string& args);  // screen -r
+
+    void cmdProcessSmi();      // main menu: system-wide memory summary
+    void cmdVmstat();          // main menu: detailed memory and tick counters
+    void showProcessDetail();  // process screen: the per-process view
+
     void printProcessList(std::ostream& out);
+
+    // True only for a power of two within [2^6, 2^16].
+    bool parseMemorySize(const std::string& token, size_t& out);
 };
