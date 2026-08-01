@@ -10,3 +10,6 @@ src/main
 
 temp/
 .DS_Store
+
+# Emulator runtime output
+csopesy-backing-store.txt
