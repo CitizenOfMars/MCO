@@ -89,6 +89,7 @@ void ConsoleManager::handleMainMenu(const std::string& input) {
     if (input == "scheduler-start") { cmdSchedulerStart(); return; }
     if (input == "scheduler-stop")  { cmdSchedulerStop();  return; }
     if (input == "report-util")     { cmdReportUtil();     return; }
+    if (input == "clear")           { printHeader();       return; }
 
     std::cout << "Unknown command: " << input << "\n";
 }
@@ -112,8 +113,20 @@ void ConsoleManager::handleProcessScreen(const std::string& input) {
 // ── commands ──────────────────────────────────────────────────────────────────
 void ConsoleManager::cmdInitialize() {
     Config cfg;
-    if (!cfg.load()) {
-        std::cout << "Failed to load config.txt\n";
+    std::vector<std::string> errors;
+
+    if (!cfg.load("config.txt", errors)) {
+        std::cout << "Failed to load config.txt:\n";
+        for (const auto& e : errors) std::cout << "  - " << e << "\n";
+        return;
+    }
+
+    // Report every bad parameter at once so one run of `initialize` tells the
+    // user everything wrong with their config.txt.
+    if (!cfg.validate(errors)) {
+        std::cout << "config.txt has invalid parameters:\n";
+        for (const auto& e : errors) std::cout << "  - " << e << "\n";
+        std::cout << "Fix config.txt and run 'initialize' again.\n";
         return;
     }
 
