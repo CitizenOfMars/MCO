@@ -13,9 +13,12 @@ public:
     explicit PagingMemoryAllocator(size_t totalMemoryBytes, size_t pageSize = 4096);
     ~PagingMemoryAllocator() = default;
 
-    void* allocate(size_t size) override;
-    void deallocate(void* ptr) override;
-    std::string visualizeMemory() override;
+    void admit(int pid, const std::string& name, size_t memSize) override;
+    void release(int pid) override;
+    MemStatus touch(int pid, uint32_t vaddr) override;
+    uint8_t readByte(int pid, uint32_t vaddr) const override;
+    void writeByte(int pid, uint32_t vaddr, uint8_t value) override;
+    std::string visualizeMemory() const override;
 
     size_t getPageSize() const;
     size_t getNumPagedIn() const;
@@ -42,8 +45,16 @@ private:
     std::vector<std::byte> backingStore;
     std::vector<PageTableEntry> pageTable;
     std::vector<bool> freeFrames;
+    struct ProcessRecord {
+        void* base = nullptr;
+        size_t memSize = 0;
+        size_t numPages = 0;
+        size_t firstPage = 0;
+    };
+
     std::unordered_map<void*, size_t> ptrToPage;
     std::unordered_map<void*, AllocationRecord> allocations;
+    std::unordered_map<int, ProcessRecord> processes;
 
     size_t numPagedIn = 0;
     size_t numPagedOut = 0;

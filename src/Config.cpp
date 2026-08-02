@@ -98,7 +98,7 @@ bool Config::validate(std::vector<std::string>& errors) const {
         errors.push_back("scheduler = \"" + scheduler + "\" must be \"fcfs\" or \"rr\"");
     }
 
-    checkRange(quantumCycles, 1, U32_MAX, "quantum-cycles", errors);
+    checkRange(quantumCycles, 0, U32_MAX, "quantum-cycles", errors);
     checkRange(batchProcessFreq, 1, U32_MAX, "batch-process-freq", errors);
     checkRange(minIns, 1, U32_MAX, "min-ins", errors);
     checkRange(maxIns, 1, U32_MAX, "max-ins", errors);

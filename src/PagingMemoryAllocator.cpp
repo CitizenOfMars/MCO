@@ -41,28 +41,27 @@ void PagingMemoryAllocator::pageOutFrame(size_t pageIndex) {
     ++numPagedOut;
 }
 
-void* PagingMemoryAllocator::allocate(size_t size) {
-    if (size == 0) {
-        return nullptr;
+void PagingMemoryAllocator::admit(int pid, const std::string& /*name*/, size_t memSize) {
+    if (memSize == 0) {
+        return;
     }
 
-    const size_t requiredPages = alignUp(size);
+    const size_t requiredPages = alignUp(memSize);
     const size_t firstPage = findContiguousFreePages(requiredPages);
     if (firstPage == frameCount) {
-        return nullptr;
+        return;
     }
 
-    const size_t bytesRequested = size;
     AllocationRecord record;
     record.pageCount = requiredPages;
     record.firstPage = firstPage;
-    record.allocatedBytes = bytesRequested;
+    record.allocatedBytes = memSize;
 
     for (size_t i = 0; i < requiredPages; ++i) {
         const size_t pageIndex = firstPage + i;
 
         if (!freeFrames[pageIndex]) {
-            return nullptr;
+            return;
         }
 
         void* pagePtr = static_cast<void*>(backingStore.data() + (pageIndex * pageSize));
@@ -72,7 +71,7 @@ void* PagingMemoryAllocator::allocate(size_t size) {
         entry.valid = true;
         entry.pageNumber = pageIndex;
         entry.frameNumber = pageIndex;
-        entry.allocationSize = bytesRequested;
+        entry.allocationSize = memSize;
 
         freeFrames[pageIndex] = false;
         pageInFrame(pageIndex);
@@ -81,18 +80,26 @@ void* PagingMemoryAllocator::allocate(size_t size) {
     void* blockStart = record.pagePointers.front();
     allocations[blockStart] = record;
     ptrToPage[blockStart] = firstPage;
-    currentAllocatedSize += bytesRequested;
+    currentAllocatedSize += memSize;
 
-    return blockStart;
+    ProcessRecord proc;
+    proc.base = blockStart;
+    proc.memSize = memSize;
+    proc.numPages = requiredPages;
+    proc.firstPage = firstPage;
+    processes[pid] = proc;
 }
 
-void PagingMemoryAllocator::deallocate(void* ptr) {
-    if (ptr == nullptr) {
+void PagingMemoryAllocator::release(int pid) {
+    auto pit = processes.find(pid);
+    if (pit == processes.end()) {
         return;
     }
 
-    auto it = allocations.find(ptr);
+    void* base = pit->second.base;
+    auto it = allocations.find(base);
     if (it == allocations.end()) {
+        processes.erase(pit);
         return;
     }
 
@@ -116,11 +123,58 @@ void PagingMemoryAllocator::deallocate(void* ptr) {
         ? currentAllocatedSize - record.allocatedBytes
         : 0;
 
-    ptrToPage.erase(ptr);
+    ptrToPage.erase(base);
     allocations.erase(it);
+    processes.erase(pit);
 }
 
-std::string PagingMemoryAllocator::visualizeMemory() {
+MemStatus PagingMemoryAllocator::touch(int pid, uint32_t vaddr) {
+    auto pit = processes.find(pid);
+    if (pit == processes.end()) return MemStatus::VIOLATION;
+    if (vaddr >= pit->second.memSize) return MemStatus::VIOLATION;
+
+    size_t page = vaddr / pageSize;
+    if (page >= pit->second.numPages) return MemStatus::VIOLATION;
+
+    void* base = pit->second.base;
+    auto ait = allocations.find(base);
+    if (ait == allocations.end()) return MemStatus::VIOLATION;
+
+    return MemStatus::OK;
+}
+
+uint8_t PagingMemoryAllocator::readByte(int pid, uint32_t vaddr) const {
+    auto pit = processes.find(pid);
+    if (pit == processes.end()) return 0;
+    if (vaddr >= pit->second.memSize) return 0;
+
+    size_t pageIndex = vaddr / pageSize;
+    size_t offset = vaddr % pageSize;
+
+    size_t physPage = pit->second.firstPage + pageIndex;
+    if (physPage >= pageCount) return 0;
+
+    return static_cast<uint8_t>(backingStore[physPage * pageSize + offset]);
+}
+
+void PagingMemoryAllocator::writeByte(int pid, uint32_t vaddr, uint8_t value) {
+    auto pit = processes.find(pid);
+    if (pit == processes.end()) return;
+    if (vaddr >= pit->second.memSize) return;
+
+    size_t pageIndex = vaddr / pageSize;
+    size_t offset = vaddr % pageSize;
+
+    auto ait = allocations.find(pit->second.base);
+    if (ait == allocations.end()) return;
+    size_t firstPage = ait->second.firstPage;
+    size_t physPage = firstPage + pageIndex;
+    if (physPage >= pageCount) return;
+
+    backingStore[physPage * pageSize + offset] = static_cast<std::byte>(value);
+}
+
+std::string PagingMemoryAllocator::visualizeMemory() const {
     std::ostringstream out;
     out << "Paging allocator summary\n";
     out << "pageSize=" << pageSize << " totalPages=" << pageCount
