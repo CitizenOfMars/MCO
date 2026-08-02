@@ -335,11 +335,6 @@ void ConsoleManager::screenAttach(const std::string& args) {
         return;
     }
 
-    if (info.finished) {
-        std::cout << "Process " << name << " not found.\n";
-        return;
-    }
-
     activeProcessName = name;
     state = State::PROCESS_SCREEN;
     clearScreen();

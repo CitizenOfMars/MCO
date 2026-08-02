@@ -103,10 +103,10 @@ MemStatus MemoryManager::touch(int pid, uint32_t vaddr) {
     if (it == spaces.end()) return MemStatus::VIOLATION;
 
     ProcSpace& space = it->second;
-    if (vaddr >= space.memSize) return MemStatus::VIOLATION;
 
     size_t page = vaddr / pageSize;
-    if (page >= space.pageTable.size()) return MemStatus::VIOLATION;
+    if (page >= space.pageTable.size())
+        space.pageTable.resize(page + 1, PageTableEntry{});
 
     PageTableEntry& pte = space.pageTable[page];
     if (pte.valid) return MemStatus::OK;
