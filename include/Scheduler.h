@@ -9,7 +9,7 @@
 
 #include "Config.h"
 #include "MemoryManager.h"
-#include "Process.h"
+#include "ProcessModel.h"
 
 class Scheduler {
 public:
